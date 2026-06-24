@@ -1,0 +1,16 @@
+# secrets
+.env
+
+# data + trained model (regenerate with get_data.sh / train.py)
+data/
+*.pkl
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# logs / temp
+*.log
+.DS_Store
