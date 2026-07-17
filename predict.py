@@ -35,6 +35,53 @@ def load():
         return pickle.load(f)
 
 
+# Elo update constants - must match features.add_elo_ratings so live updates
+# are on the same scale as the ratings the model was trained on.
+ELO_K = 40
+
+
+def apply_results(bundle, results):
+    """Return a COPY of the bundle with Elo + recent form rolled forward through
+    the given finished matches (from live.finished_results).
+
+    ELI5: the model's ratings are frozen at training time. This nudges them with
+    what's actually happened at the World Cup - a team that wins climbs, a team
+    that loses drops - so predictions CHANGE as new scores come in. Predictions
+    made before and after a result will differ, which is the whole point.
+    """
+    if not results:
+        return bundle
+
+    elos = dict(bundle["elos"])           # copy so we never mutate the frozen base
+    hist = {k: list(v) for k, v in bundle["hist"].items()}
+
+    for m in results:
+        h, a = norm(m["home"]), norm(m["away"])
+        hs, as_ = m["home_score"], m["away_score"]
+
+        # --- Elo update (same formula as features.add_elo_ratings) ---
+        eh, ea = elos.get(h, 1500), elos.get(a, 1500)
+        expected_h = 1 / (1 + 10 ** ((ea - eh) / 400))
+        if hs > as_:
+            score_h = 1.0
+        elif hs == as_:
+            score_h = 0.5
+        else:
+            score_h = 0.0
+        elos[h] = eh + ELO_K * (score_h - expected_h)
+        elos[a] = ea + ELO_K * ((1 - score_h) - (1 - expected_h))
+
+        # --- recent-form update (same shape as features.rolling_form) ---
+        hp = 3 if hs > as_ else (1 if hs == as_ else 0)
+        ap = 3 if as_ > hs else (1 if hs == as_ else 0)
+        hist.setdefault(h, []).append((hs, as_, hp))
+        hist.setdefault(a, []).append((as_, hs, ap))
+
+    updated = dict(bundle)
+    updated["elos"], updated["hist"] = elos, hist
+    return updated
+
+
 def team_form(hist, team, n=10):
     games = hist.get(team, [])[-n:]
     if not games:

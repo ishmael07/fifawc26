@@ -57,15 +57,18 @@ def get_teams(use_live):
     return teams
 
 
-_PROB_CACHE = {}  # (a, b) -> (p_home, p_draw, p_away). Same matchup = same odds,
-                  # so we compute it ONCE instead of millions of times. Huge speedup.
+_PROB_CACHE = {}  # (bundle_id, a, b) -> (p_home, p_draw, p_away). Same matchup =
+                  # same odds, so we compute it ONCE instead of millions of times.
+                  # Keyed by bundle identity so a live-UPDATED bundle (ratings
+                  # rolled forward through real results) never reuses stale odds.
 
 
 def match_probs(bundle, a, b):
-    if (a, b) not in _PROB_CACHE:
+    key = (id(bundle), a, b)
+    if key not in _PROB_CACHE:
         r = predict_match(bundle, a, b, neutral=1)
-        _PROB_CACHE[(a, b)] = (r["p_home"], r["p_draw"], r["p_away"])
-    return _PROB_CACHE[(a, b)]
+        _PROB_CACHE[key] = (r["p_home"], r["p_draw"], r["p_away"])
+    return _PROB_CACHE[key]
 
 
 def win_share(bundle, a, b):
@@ -329,10 +332,16 @@ def main():
     live_state = None
     if "--no-live" not in sys.argv:
         try:
-            from live import group_state
+            from live import group_state, finished_results
+            from predict import apply_results
             live_state = group_state()
             remaining = sum(len(g["remaining"]) for g in live_state.values())
-            print(f"Using REAL results so far ({remaining} group games left to sim).")
+            # roll team ratings forward through results played so far, so the
+            # win probabilities themselves shift as the tournament unfolds
+            results = finished_results()
+            bundle = apply_results(bundle, results)
+            print(f"Using REAL results so far ({len(results)} matches applied to "
+                  f"ratings, {remaining} group games left to sim).")
         except Exception as e:
             print(f"(couldn't reach API - simulating from scratch: {e})")
 

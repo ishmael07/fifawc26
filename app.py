@@ -15,7 +15,7 @@ import altair as alt
 import streamlit as st
 
 import time
-from predict import predict_match
+from predict import predict_match, apply_results
 from simulate import (GROUPS, run_simulation, simulate_bracket_pairs,
                       convergence_stream, team_run_stream, STAGE_LABELS)
 
@@ -28,6 +28,16 @@ def cached_group_state():
         return group_state()
     except Exception:
         return None  # API down -> sims fall back to from-scratch
+
+
+@st.cache_data(ttl=300)
+def cached_results():
+    """Finished World Cup matches (cached 5 min). Used to update ratings."""
+    try:
+        from live import finished_results
+        return finished_results()
+    except Exception:
+        return []
 
 st.set_page_config(page_title="World Cup 2026 Predictor", page_icon="🏆",
                    layout="centered")
@@ -49,7 +59,13 @@ def load_model():
         return pickle.load(f)
 
 
-bundle = load_model()
+base_bundle = load_model()
+# Roll ratings forward through results played so far, so EVERY prediction
+# (match-up + sims) reflects what's actually happened. Recomputed when the
+# cached results change (i.e. after new scores come in) - apply_results is
+# cheap and never mutates the frozen base bundle.
+RESULTS = cached_results()
+bundle = apply_results(base_bundle, RESULTS)
 TEAMS = sorted(bundle["elos"].keys())
 
 st.title("🏆 World Cup 2026 Predictor")
@@ -62,6 +78,9 @@ tab1, tab2, tab5, tab3, tab4 = st.tabs(
 # ---------------------------------------------------------------- Match-up
 with tab1:
     st.subheader("Pick two countries")
+    if RESULTS:
+        st.caption(f"✅ Ratings updated through {len(RESULTS)} World Cup matches "
+                   "played so far — predictions shift as new results come in.")
     c1, c2 = st.columns(2)
     home = c1.selectbox("Team A", TEAMS, index=TEAMS.index("Argentina"))
     away = c2.selectbox("Team B", TEAMS, index=TEAMS.index("Brazil"))

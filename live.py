@@ -21,7 +21,9 @@ TOKEN = os.environ.get("FOOTBALL_DATA_TOKEN", "")
 
 def _get(path, **params):
     if not TOKEN:
-        sys.exit("Set FOOTBALL_DATA_TOKEN (free key from football-data.org)")
+        # raise (not sys.exit) so callers' `except Exception` can catch it and
+        # fall back gracefully - a SystemExit would blank the whole Streamlit app.
+        raise RuntimeError("Set FOOTBALL_DATA_TOKEN (free key from football-data.org)")
     r = requests.get(f"{BASE}{path}", headers={"X-Auth-Token": TOKEN}, params=params)
     r.raise_for_status()  # free tier ~10 req/min; don't hammer it
     return r.json()
@@ -131,6 +133,29 @@ def group_state():
     return groups
 
 
+def finished_results():
+    """Every FINISHED World Cup match with its real scoreline, oldest first.
+
+    Used to UPDATE team Elo ratings + recent form so predictions reflect what
+    has ACTUALLY happened in the tournament - not just frozen pre-tournament
+    ratings. A team overperforming climbs; a team losing drops. Returns:
+      [{date, home, away, home_score, away_score}, ...]
+    """
+    data = _get(f"/competitions/{WORLD_CUP}/matches")
+    out = []
+    for m in data["matches"]:
+        sc = m["score"]["fullTime"]
+        if m["status"] != "FINISHED" or sc["home"] is None:
+            continue
+        out.append({
+            "date": m["utcDate"],
+            "home": m["homeTeam"]["name"], "away": m["awayTeam"]["name"],
+            "home_score": sc["home"], "away_score": sc["away"],
+        })
+    out.sort(key=lambda r: r["date"])  # apply chronologically, like training
+    return out
+
+
 def matches_data():
     """Return matches as data for the UI: [{date,home,away,status,score}]."""
     data = _get(f"/competitions/{WORLD_CUP}/matches")
@@ -169,4 +194,7 @@ def live_matches():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "matches"
-    {"standings": standings, "matches": matches}.get(cmd, matches)()
+    try:
+        {"standings": standings, "matches": matches}.get(cmd, matches)()
+    except RuntimeError as e:
+        sys.exit(str(e))  # clean one-line message on the CLI (no traceback)
